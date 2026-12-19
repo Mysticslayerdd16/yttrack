@@ -765,6 +765,42 @@ function JourneyView({ songs, initialSong, onClear }) {
 }
 
 // ── Main App ──────────────────────────────────────────────────────────
+// Fetch all records using the stable, unique id rather than mutable recency.
+const PAGE_SIZE = 500;
+const VISIBLE_PAGE_SIZE = 100;
+
+async function fetchAllById(table, columns = '*') {
+  const rows = [];
+  let cursor = null;
+
+  while (true) {
+    let query = supabase.from(table).select(columns)
+      .order('id', { ascending: true }).limit(PAGE_SIZE);
+    if (cursor !== null) query = query.gt('id', cursor);
+
+    const { data, error } = await query;
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error('Invalid pagination response');
+    if (data.length === 0) return rows;
+
+    const nextCursor = data[data.length - 1].id;
+    if (nextCursor == null || String(nextCursor) === String(cursor)) {
+      throw new Error('Invalid pagination cursor');
+    }
+
+    rows.push(...data);
+    cursor = nextCursor;
+  }
+}
+
+function sortSongs(rows) {
+  return [...rows].sort((a, b) =>
+    (Date.parse(b.last_played_at) || 0) -
+    (Date.parse(a.last_played_at) || 0) ||
+    String(a.id).localeCompare(String(b.id))
+  );
+}
+
 export default function App() {
   const [songs, setSongs] = useState([]);
   const [playlists, setPlaylists] = useState([]);
@@ -776,6 +812,7 @@ export default function App() {
   const [showPicker, setShowPicker] = useState(false);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [songSyncError, setSongSyncError] = useState(false);
   const [extActive, setExtActive] = useState(false);
   const [toast, setToast] = useState(null);
   const [newPlName, setNewPlName] = useState('');
@@ -788,22 +825,102 @@ export default function App() {
   const period = PERIODS[periodIdx];
 
   const showToast = useCallback((msg) => { setToast(msg); setTimeout(()=>setToast(null), 2500); }, []);
-  const fetchSongs = useCallback(async () => {
-    const { data, error } = await supabase.from('songs').select('*').order('last_played_at', { ascending: false });
-    if (!error && data) setSongs(data);
-  }, []);
   const fetchPlaylists = useCallback(async () => {
-    const { data, error } = await supabase.from('playlists').select('*, playlist_songs(song_id)').order('created_at', { ascending: false });
-    if (!error && data) setPlaylists(data);
-  }, []);
+    try {
+      const rows = await fetchAllById('playlists', '*, playlist_songs(count)');
+      rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      setPlaylists(rows);
+    } catch (error) {
+      console.error('Unable to load playlists:', error);
+      showToast('Unable to load playlists');
+    }
+  }, [showToast]);
 
   useEffect(() => {
-    Promise.all([fetchSongs(), fetchPlaylists()]).finally(()=>setLoading(false));
+    let active = true;
+    let running = false;
+    let fullRefresh = true;
+    const dirtyIds = new Set();
+
+    const synchronize = async () => {
+      if (!active || running) return;
+      running = true;
+
+      try {
+        while (active && (fullRefresh || dirtyIds.size)) {
+          if (fullRefresh) {
+            fullRefresh = false;
+            const rows = await fetchAllById('songs');
+            if (!active) return;
+            setSongs(sortSongs(rows));
+            setSongSyncError(false);
+            // Changes queued during the scan are reconciled below.
+            continue;
+          }
+
+          const id = dirtyIds.values().next().value;
+          dirtyIds.delete(id);
+          const { data, error } = await supabase.from('songs')
+            .select('*').eq('id', id).maybeSingle();
+
+          if (!active) return;
+          if (error) {
+            fullRefresh = true;
+            continue;
+          }
+
+          setSongs(previous => {
+            const updated = previous.filter(song => String(song.id) !== String(id));
+            if (data) updated.push(data);
+            return sortSongs(updated);
+          });
+        }
+      } catch (error) {
+        console.error('Song synchronization failed:', error);
+        // Retain the last complete snapshot and retry on the next event,
+        // focus, reconnect or reconciliation interval.
+        fullRefresh = true;
+        if (active) setSongSyncError(true);
+      } finally {
+        running = false;
+      }
+    };
+
+    const requestRefresh = () => {
+      fullRefresh = true;
+      void synchronize();
+    };
+
+    Promise.all([synchronize(), fetchPlaylists()]).finally(() => {
+      if (active) setLoading(false);
+    });
+
     const channel = supabase.channel('songs-live')
-      .on('postgres_changes', {event:'*',schema:'public',table:'songs'}, ()=>{fetchSongs();setExtActive(true);})
-      .subscribe();
-    return () => supabase.removeChannel(channel);
-  }, [fetchSongs, fetchPlaylists]);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'songs' }, payload => {
+        if (!active) return;
+        const id = payload.eventType === 'DELETE' ? payload.old?.id : payload.new?.id;
+        setExtActive(true);
+        if (id == null) {
+          requestRefresh();
+          return;
+        }
+        dirtyIds.add(String(id));
+        void synchronize();
+      })
+      .subscribe(status => {
+        if (active && status === 'SUBSCRIBED') requestRefresh();
+      });
+
+    window.addEventListener('focus', requestRefresh);
+    const timer = window.setInterval(requestRefresh, 15 * 60 * 1000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', requestRefresh);
+      supabase.removeChannel(channel);
+    };
+  }, [fetchPlaylists]);
 
   useEffect(() => {
     const handleClick = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setShowPicker(false); };
@@ -889,6 +1006,12 @@ export default function App() {
       </aside>
 
       <main className="main">
+        {songSyncError && (
+          <div role="alert" className="pl-input-row" style={{ marginBottom: 12 }}>
+            <span>Unable to synchronize all tracks. Data may be incomplete or outdated.</span>
+            <button className="btn-primary" onClick={() => window.location.reload()}>Retry</button>
+          </div>
+        )}
         <div className="global-filter">
           <span className="global-filter-label">Showing:</span>
           <div className="period-chips">
@@ -939,7 +1062,7 @@ export default function App() {
             <div className="section-header"><h1>Playlists</h1><button className="btn-primary" onClick={()=>setShowPlInput(v=>!v)}>+ New playlist</button></div>
             {showPlInput&&(<div className="pl-input-row"><input className="pl-name-input" type="text" placeholder="Playlist name..." value={newPlName} onChange={e=>setNewPlName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&createPlaylist()} autoFocus/><button className="btn-primary" onClick={createPlaylist}>Create</button><button className="btn-ghost" onClick={()=>{setShowPlInput(false);setNewPlName('');}}>Cancel</button></div>)}
             {playlists.length===0?<Empty icon="📂" title="No playlists yet" sub="Create a playlist to organize your tracks"/>
-            :<div className="pl-grid">{playlists.map(pl=>(<div className="pl-card" key={pl.id}><div className="pl-icon">{pl.icon}</div><div className="pl-name">{pl.name}</div><div className="pl-count">{(pl.playlist_songs||[]).length} songs</div></div>))}</div>}
+            :<div className="pl-grid">{playlists.map(pl=>(<div className="pl-card" key={pl.id}><div className="pl-icon">{pl.icon}</div><div className="pl-name">{pl.name}</div><div className="pl-count">{pl.playlist_songs?.[0]?.count ?? 0} songs</div></div>))}</div>}
           </div>
         )}
 
@@ -982,10 +1105,11 @@ export default function App() {
 }
 
 function SongList({ songs, onFav, expandedSong, setExpandedSong }) {
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_PAGE_SIZE);
   return (
     <div className="song-list">
-      {songs.map((s,i)=>(
-        <div key={s.id} className="song-card-wrapper" style={{animationDelay:`${i*0.03}s`}}>
+      {songs.slice(0, visibleCount).map((s,i)=>(
+        <div key={s.id} className="song-card-wrapper" style={{animationDelay:`${Math.min(i, 10)*0.03}s`}}>
           <div className="song-card" onClick={()=>setExpandedSong(expandedSong===s.id?null:s.id)}>
             <div className="song-emoji">{GENRE_EMOJIS[s.genre]||'🎵'}</div>
             <div className="song-info"><div className="song-title">{s.title}</div><div className="song-meta">{s.channel?.replace(' - Topic','')||'Unknown'} · {s.genre||'Music'}</div></div>
@@ -1000,6 +1124,11 @@ function SongList({ songs, onFav, expandedSong, setExpandedSong }) {
           {expandedSong===s.id&&<ChordPanel chords={s.chords||null}/>}
         </div>
       ))}
+      {visibleCount < songs.length && (
+        <button className="btn-primary" onClick={() => setVisibleCount(v => v + VISIBLE_PAGE_SIZE)}>
+          Load more ({songs.length - visibleCount} remaining)
+        </button>
+      )}
     </div>
   );
 }
