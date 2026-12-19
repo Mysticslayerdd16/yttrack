@@ -43,8 +43,19 @@ jobs:
           node --check extension/content.js
           node --check extension/popup.js
           node --check extension/config.js
-      - name: Dashboard build (no live credentials)
+      - name: Dashboard build (isolated public development config)
         working-directory: dashboard
         run: |
           npm install --no-audit --no-fund
+          set -a
+          source .env.development
+          set +a
           npm run build
+          cp ../start-dashboard-dev.bat build/
+      - name: Upload ready-to-run test dashboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: yttrack-dev-dashboard
+          path: dashboard/build/
+          if-no-files-found: error
+          retention-days: 7

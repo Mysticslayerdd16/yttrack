@@ -4,8 +4,8 @@ This branch is configured for the isolated free YTTrack-Dev project. The existin
 
 ## Run the test dashboard
 
-1. Download this branch, extract it, and open a terminal inside `dashboard`.
-2. Run `npm install` then `npm start`. Open http://localhost:3000/ (do not accept an alternate port).
+1. If Node.js is unavailable, open the latest successful [development workflow](https://github.com/Mysticslayerdd16/yttrack/actions/workflows/v2-test.yml) and download the `yttrack-dev-dashboard` artifact. Extract it; if Python 3 is installed on Windows, double-click `start-dashboard-dev.bat`. Otherwise run `python -m http.server 3000 --bind 127.0.0.1` in the extracted folder. Keep the terminal open; visit http://localhost:3000/.
+2. Developers with Node.js may instead download this branch and run `npm install` and `npm start` in `dashboard`. Do not accept an alternate port.
 3. In [YTTrack-Dev Auth URL Configuration](https://supabase.com/dashboard/project/diucsghygfacyknkcvny/auth/url-configuration), set Site URL to `http://localhost:3000` and add `http://localhost:3000/` to Redirect URLs.
 4. The Google web OAuth client redirect URI must be `https://diucsghygfacyknkcvny.supabase.co/auth/v1/callback`. The Google client secret belongs only in Supabase. Add both tester Google accounts to the consent screen if in testing.
 5. Click Continue with Google. The dashboard uses the development-only public API configuration in `dashboard/.env.development`.
