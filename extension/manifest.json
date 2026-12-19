@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "YTTrack — YouTube Music Tracker",
+  "name": "YTTrack DEV — YouTube Music Tracker",
   "version": "2.0.0",
-  "description": "Automatically tracks YouTube songs you play and saves them to your YTTrack dashboard.",
+  "description": "Development build. Tracks to the isolated YTTrack-Dev project only.",
   "permissions": [
     "storage",
     "identity",
@@ -10,7 +10,7 @@
   ],
   "host_permissions": [
     "https://*.youtube.com/*",
-    "https://*.supabase.co/*"
+    "https://diucsghygfacyknkcvny.supabase.co/*"
   ],
   "background": {
     "service_worker": "background.js"
