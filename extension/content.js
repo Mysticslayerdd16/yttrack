@@ -1,7 +1,5 @@
 // YTTrack content script - runs on YouTube pages
 
-const SUPABASE_URL = 'https://uxajpjxypltpqnleapis.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV4YWpwanh5cGx0cHFubGVhcGlzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY2MDAyNzgsImV4cCI6MjA5MjE3NjI3OH0.6xNLPxcuzW42BZ3fskQHNSB7HYFqHS7tg1EJFMvrEXs';
 
 const MUSIC_KEYWORDS = ['lyrics', 'official audio', 'official music video', 'ft.', 'feat.', 'prod.', 'remix', 'music video', 'audio only', '(official)', 'vevo'];
 const MUSIC_CHANNELS = ['vevo', '- topic', 'records', 'music', 'entertainment'];
@@ -96,66 +94,30 @@ function getVideoInfo() {
   return { title, channel, duration, videoId, ytUrl };
 }
 
-async function trackSong(info) {
-  const { title, channel, ytUrl, videoId } = info;
-  const genre = guessGenre(title, channel);
-
-  const songData = {
-    title,
-    channel,
-    yt_url: ytUrl,
-    video_id: videoId,
-    genre,
-    last_played_at: new Date().toISOString(),
-  };
-
-  try {
-    // Check if song already exists
-    const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/songs?video_id=eq.${videoId}&select=id,play_count`, {
-      headers: {
-        'apikey': SUPABASE_KEY,
-        'Authorization': `Bearer ${SUPABASE_KEY}`,
-        'Content-Type': 'application/json',
-      }
-    });
-
-    const existing = await checkRes.json();
-
-    if (existing && existing.length > 0) {
-      // Update play count and timestamp
-      await fetch(`${SUPABASE_URL}/rest/v1/songs?id=eq.${existing[0].id}`, {
-        method: 'PATCH',
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=minimal',
-        },
-        body: JSON.stringify({
-          play_count: existing[0].play_count + 1,
-          last_played_at: new Date().toISOString(),
-        })
-      });
-    } else {
-      // Insert new song
-      await fetch(`${SUPABASE_URL}/rest/v1/songs`, {
-        method: 'POST',
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=minimal',
-        },
-        body: JSON.stringify({ ...songData, play_count: 1, is_favorite: false })
-      });
-    }
-
-    // Notify background script
-    chrome.runtime.sendMessage({ type: 'SONG_TRACKED', title, channel });
-
-  } catch (err) {
-    console.warn('[YTTrack] Failed to track song:', err);
+let pendingPlay = null;
+let sending = false;
+async function trackSong(info,currentKey) {
+ if(sending)return;
+ if(!pendingPlay || pendingPlay.key!==currentKey) {
+  pendingPlay={key:currentKey,event:{
+   p_event_id:crypto.randomUUID(),p_video_id:info.videoId,p_title:info.title.slice(0,500),
+   p_channel:(info.channel||'').slice(0,500),p_genre:guessGenre(info.title,info.channel),
+   p_played_at:new Date().toISOString()
+  }};
+ }
+ const delivery=pendingPlay;
+ sending=true;
+ try {
+  const reply=await chrome.runtime.sendMessage({type:'PLAY_EVENT',event:delivery.event});
+  if(reply?.accepted){
+   lastTrackedTitle=currentKey;lastTrackedUrl=window.location.href;
+   if(pendingPlay===delivery)pendingPlay=null;
+  }else if(reply?.reason==='Sign in first' && pendingPlay===delivery){
+   // Do not retain listening data captured while signed out.
+   pendingPlay=null;
   }
+ } catch { /* Retry same event ID unless the playback changes. */ }
+ finally { sending=false; }
 }
 
 function checkAndTrack() {
@@ -177,10 +139,7 @@ function checkAndTrack() {
 
   if (!isLikelySong(info.title, info.channel, info.duration)) return;
 
-  lastTrackedTitle = currentKey;
-  lastTrackedUrl = window.location.href;
-
-  trackSong(info);
+  trackSong(info,currentKey);
 }
 
 function startTracking() {

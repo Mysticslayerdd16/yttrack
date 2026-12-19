@@ -75,14 +75,17 @@
   </div>
   <div class="status">
     <div class="dot"></div>
-    <span>Extension active</span>
+    <span id="account-status">Not signed in</span>
   </div>
   <div class="last-song">
     <div class="last-label">Last tracked</div>
     <div class="last-title" id="last-title">Nothing yet</div>
     <div class="last-channel" id="last-channel">Play a song on YouTube</div>
   </div>
-  <a class="btn" href="https://mysticslayerdd16.github.io/yttrack/" target="_blank">Open Dashboard ↗</a>
+  <p id="pending" role="status"></p><p id="error" role="alert"></p>
+  <button class="btn" id="signin">Continue with Google</button>
+  <button class="btn" id="signout" hidden>Sign out</button>
+  <a class="btn" id="dashboard" target="_blank" rel="noopener">Open Dashboard ↗</a>
   <script src="popup.js"></script>
 </body>
 </html>

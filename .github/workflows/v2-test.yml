@@ -1,0 +1,50 @@
+name: YTTrack v2 isolated tests
+on:
+  push:
+    branches: ['develop/v2-account-tracking']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic_only
+          POSTGRES_DB: yttrack_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: synthetic_only
+      PGDATABASE: yttrack_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Database security and idempotency
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/ci-auth-fixture.sql
+          psql -v ON_ERROR_STOP=1 -f database/v2-schema.sql
+          psql -v ON_ERROR_STOP=1 -f database/ci-security-tests.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Extension syntax
+        run: |
+          node --check extension/background.js
+          node --check extension/content.js
+          node --check extension/popup.js
+          node --check extension/config.js
+      - name: Dashboard build (no live credentials)
+        working-directory: dashboard
+        run: |
+          npm install --no-audit --no-fund
+          npm run build

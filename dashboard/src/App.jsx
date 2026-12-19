@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { supabase } from './supabase';
+import { supabase, configError } from './supabase';
 import './App.css';
 
 const GENRE_COLORS = {
@@ -802,11 +802,43 @@ function sortSongs(rows) {
 }
 
 export default function App() {
+  const [ready, setReady] = useState(false);
+  const [session, setSession] = useState(null);
+  const [authError, setAuthError] = useState('');
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+      if (active) { setSession(next); setReady(true); }
+    });
+    supabase.auth.getSession().then(({data,error}) => {
+      if (active) { if (error) setAuthError(error.message); setSession(data.session); setReady(true); }
+    });
+    return () => { active=false; listener.subscription.unsubscribe(); };
+  }, []);
+  const signIn = async () => {
+    setAuthError('');
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google', options: { redirectTo: window.location.origin + window.location.pathname }
+    });
+    if (error) setAuthError(error.message);
+  };
+  const signOut = async () => {
+    const { error } = await supabase.auth.signOut({scope:'local'});
+    if (error) setAuthError(error.message);
+  };
+  if (configError) return <div className="loader"><p>{configError}</p></div>;
+  if (!ready) return <div className="loader"><p>Loading your account...</p></div>;
+  if (!session) return <div className="loader"><div className="logo-mark">♫</div><h1>YTTrack</h1><p>Your private listening history.</p><button className="btn-primary" onClick={signIn}>Continue with Google</button>{authError&&<p role="alert">{authError}</p>}</div>;
+  return <AccountDashboard key={session.user.id} user={session.user} signOut={signOut} authError={authError}/>;
+}
+function AccountDashboard({user,signOut,authError}) {
   const [songs, setSongs] = useState([]);
+  const [events, setEvents] = useState([]);
   const [playlists, setPlaylists] = useState([]);
   const [tab, setTab] = useState('history');
   const [timelineTab, setTimelineTab] = useState('journal');
-  const [periodIdx, setPeriodIdx] = useState(0);
+  const [periodIdx, setPeriodIdx] = useState(3);
   const [customStart, setCustomStart] = useState(null);
   const [customEnd, setCustomEnd] = useState(null);
   const [showPicker, setShowPicker] = useState(false);
@@ -827,7 +859,7 @@ export default function App() {
   const showToast = useCallback((msg) => { setToast(msg); setTimeout(()=>setToast(null), 2500); }, []);
   const fetchPlaylists = useCallback(async () => {
     try {
-      const rows = await fetchAllById('playlists', '*, playlist_songs(count)');
+      const rows = await fetchAllById('v2_playlists', '*, v2_playlist_songs(count)');
       rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       setPlaylists(rows);
     } catch (error) {
@@ -841,26 +873,37 @@ export default function App() {
     let running = false;
     let fullRefresh = true;
     const dirtyIds = new Set();
+    const dirtyEvents = new Set();
 
     const synchronize = async () => {
       if (!active || running) return;
       running = true;
 
       try {
-        while (active && (fullRefresh || dirtyIds.size)) {
+        while (active && (fullRefresh || dirtyIds.size || dirtyEvents.size)) {
           if (fullRefresh) {
             fullRefresh = false;
-            const rows = await fetchAllById('songs');
+            const [rows, plays] = await Promise.all([fetchAllById('v2_songs'), fetchAllById('v2_play_events','id,video_id,played_at')]);
             if (!active) return;
             setSongs(sortSongs(rows));
+            setEvents(plays);
             setSongSyncError(false);
             // Changes queued during the scan are reconciled below.
             continue;
           }
 
+          if (dirtyEvents.size) {
+            const eventId = dirtyEvents.values().next().value;
+            dirtyEvents.delete(eventId);
+            const {data,error} = await supabase.from('v2_play_events').select('id,video_id,played_at').eq('id',eventId).maybeSingle();
+            if (!active) return;
+            if (error) { fullRefresh=true; continue; }
+            setEvents(previous => [...previous.filter(e=>e.id!==eventId), ...(data?[data]:[])]);
+            continue;
+          }
           const id = dirtyIds.values().next().value;
           dirtyIds.delete(id);
-          const { data, error } = await supabase.from('songs')
+          const { data, error } = await supabase.from('v2_songs')
             .select('*').eq('id', id).maybeSingle();
 
           if (!active) return;
@@ -895,8 +938,8 @@ export default function App() {
       if (active) setLoading(false);
     });
 
-    const channel = supabase.channel('songs-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'songs' }, payload => {
+    const channel = supabase.channel('songs-live-' + user.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'v2_songs' }, payload => {
         if (!active) return;
         const id = payload.eventType === 'DELETE' ? payload.old?.id : payload.new?.id;
         setExtActive(true);
@@ -905,6 +948,12 @@ export default function App() {
           return;
         }
         dirtyIds.add(String(id));
+        void synchronize();
+      })
+      .on('postgres_changes', {event:'INSERT',schema:'public',table:'v2_play_events',filter:'user_id=eq.'+user.id}, payload => {
+        if (!active) return;
+        if (!payload.new?.id) {requestRefresh();return;}
+        dirtyEvents.add(payload.new.id);
         void synchronize();
       })
       .subscribe(status => {
@@ -920,7 +969,7 @@ export default function App() {
       window.removeEventListener('focus', requestRefresh);
       supabase.removeChannel(channel);
     };
-  }, [fetchPlaylists]);
+  }, [fetchPlaylists, user.id]);
 
   useEffect(() => {
     const handleClick = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setShowPicker(false); };
@@ -928,12 +977,27 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  // Legacy plays have lifetime counts only; never manufacture timestamps.
+  const eventSongs = useMemo(() => {
+    const index=new Map(songs.map(s=>[s.video_id,s]));
+    return events.filter(e=>index.has(e.video_id)).map(e=>({...index.get(e.video_id), event_id:e.id, last_played_at:e.played_at, play_count:1}));
+  },[songs,events]);
+  const periodEvents = useMemo(() => {
+    if (isCustom) return filterByRange(eventSongs,customStart,customEnd);
+    if (!period?.days) return eventSongs;
+    return eventSongs.filter(s=>Date.parse(s.last_played_at)>=Date.now()-period.days*86400000);
+  },[eventSongs,period,customStart,customEnd,isCustom]);
   const periodSongs = useMemo(() => {
-    if (isCustom) return filterByRange(songs, customStart, customEnd);
-    if (!period.days) return songs;
-    const cutoff = Date.now() - period.days * 86400000;
-    return songs.filter(s => new Date(s.last_played_at).getTime() >= cutoff);
-  }, [songs, period, customStart, customEnd, isCustom]);
+    if (!isCustom && !period?.days) return songs;
+    const grouped=new Map();
+    periodEvents.forEach(s=>{
+      const previous=grouped.get(s.id);
+      grouped.set(s.id,{...s,play_count:(previous?.play_count||0)+1,
+        last_played_at:previous && Date.parse(previous.last_played_at)>Date.parse(s.last_played_at)?previous.last_played_at:s.last_played_at});
+    });
+    return sortSongs([...grouped.values()]);
+  },[songs,periodEvents,isCustom,period]);
+  const legacyCount = songs.reduce((sum,s)=>sum+Number(s.legacy_play_count||0),0);
 
   const filteredSongs = useMemo(() => periodSongs.filter(s => {
     const q = search.toLowerCase();
@@ -941,38 +1005,39 @@ export default function App() {
   }), [periodSongs, search]);
 
   const favSongs = useMemo(() => periodSongs.filter(s=>s.is_favorite), [periodSongs]);
-  const todayCount = useMemo(() => songs.filter(s=>isToday(s.last_played_at)).length, [songs]);
+  const todayCount = useMemo(() => new Set(eventSongs.filter(s=>isToday(s.last_played_at)).map(s=>s.id)).size, [eventSongs]);
   const totalPlays = useMemo(() => periodSongs.reduce((a,s)=>a+(s.play_count||0),0), [periodSongs]);
-  const insights = useMemo(() => generateInsights(songs, periodSongs, isCustom), [songs, periodSongs, isCustom]);
+  const insights = useMemo(() => generateInsights(eventSongs, periodEvents, isCustom), [eventSongs, periodEvents, isCustom]);
   const topSongs = useMemo(() => [...periodSongs].sort((a,b)=>b.play_count-a.play_count).slice(0,5), [periodSongs]);
   const maxPlays = topSongs[0]?.play_count || 1;
   const genreMap = useMemo(() => { const m={}; periodSongs.forEach(s=>{if(s.genre)m[s.genre]=(m[s.genre]||0)+1;}); return m; }, [periodSongs]);
   const genreEntries = Object.entries(genreMap).sort((a,b)=>b[1]-a[1]);
   const totalGenre = genreEntries.reduce((a,b)=>a+b[1],0)||1;
-  const hourMap = useMemo(() => { const h=new Array(24).fill(0); periodSongs.forEach(s=>{h[new Date(s.last_played_at).getHours()]+=s.play_count||1;}); return h; }, [periodSongs]);
+  const hourMap = useMemo(() => { const h=new Array(24).fill(0); periodEvents.forEach(s=>{h[new Date(s.last_played_at).getHours()]+=1;}); return h; }, [periodEvents]);
   const maxHour = Math.max(...hourMap)||1;
-  const last7Days = useMemo(() => { const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(6-i));return{key:getDayKey(d),label:DAY_NAMES[d.getDay()],count:0};}); songs.forEach(s=>{const day=days.find(d=>d.key===getDayKey(s.last_played_at));if(day)day.count+=s.play_count||1;}); return days; }, [songs]);
+  const last7Days = useMemo(() => { const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(6-i));return{key:getDayKey(d),label:DAY_NAMES[d.getDay()],count:0};}); eventSongs.forEach(s=>{const day=days.find(d=>d.key===getDayKey(s.last_played_at));if(day)day.count+=1;}); return days; }, [eventSongs]);
   const max7 = Math.max(...last7Days.map(d=>d.count))||1;
-  const last4Weeks = useMemo(() => { const weeks=Array.from({length:4},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(3-i)*7);return{key:getWeekKey(d),label:`W${4-(3-i)}`,count:0};}); songs.forEach(s=>{const week=weeks.find(w=>w.key===getWeekKey(s.last_played_at));if(week)week.count+=s.play_count||1;}); return weeks; }, [songs]);
+  const last4Weeks = useMemo(() => { const weeks=Array.from({length:4},(_,i)=>{const d=new Date();d.setDate(d.getDate()-(3-i)*7);return{key:getWeekKey(d),label:`W${4-(3-i)}`,count:0};}); eventSongs.forEach(s=>{const week=weeks.find(w=>w.key===getWeekKey(s.last_played_at));if(week)week.count+=1;}); return weeks; }, [eventSongs]);
   const max4w = Math.max(...last4Weeks.map(w=>w.count))||1;
-  const dowMap = useMemo(() => { const d=new Array(7).fill(0); periodSongs.forEach(s=>{d[new Date(s.last_played_at).getDay()]+=s.play_count||1;}); return d; }, [periodSongs]);
+  const dowMap = useMemo(() => { const d=new Array(7).fill(0); periodEvents.forEach(s=>{d[new Date(s.last_played_at).getDay()]+=1;}); return d; }, [periodEvents]);
   const maxDow = Math.max(...dowMap)||1;
   const mostActiveDay = dowMap.indexOf(Math.max(...dowMap));
   const totalMins = totalPlays*3.5, listeningHours=Math.floor(totalMins/60), listeningMins=Math.round(totalMins%60);
-  const daySet = new Set(songs.map(s=>getDayKey(s.last_played_at)));
-  let streak=0; for(let i=0;i<365;i++){const d=new Date();d.setDate(d.getDate()-i);if(daySet.has(getDayKey(d)))streak++;else break;}
+  const daySet = new Set(periodEvents.map(s=>getDayKey(s.last_played_at)));
+  const allEventDays=new Set(eventSongs.map(s=>getDayKey(s.last_played_at)));
+  let streak=0; for(let i=0;i<365;i++){const d=new Date();d.setDate(d.getDate()-i);if(allEventDays.has(getDayKey(d)))streak++;else break;}
   const channelMap = useMemo(() => { const m={}; periodSongs.forEach(s=>{const ch=(s.channel||'Unknown').replace(' - Topic','');m[ch]=(m[ch]||0)+(s.play_count||1);}); return m; }, [periodSongs]);
   const topChannels = Object.entries(channelMap).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const maxChannel = topChannels[0]?.[1]||1;
 
   const toggleFav = async (song) => {
-    const { error } = await supabase.from('songs').update({is_favorite:!song.is_favorite}).eq('id',song.id);
+    const { error } = await supabase.from('v2_songs').update({is_favorite:!song.is_favorite}).eq('id',song.id);
     if (!error) { setSongs(prev=>prev.map(s=>s.id===song.id?{...s,is_favorite:!s.is_favorite}:s)); showToast(song.is_favorite?'Removed from favorites':'Added to favorites ♥'); }
   };
   const createPlaylist = async () => {
     if (!newPlName.trim()) return;
     const icons=['🔥','🌙','🌊','⚡','🎯','🌿','💫','🎸'];
-    const {error} = await supabase.from('playlists').insert({name:newPlName.trim(),icon:icons[playlists.length%icons.length]});
+    const {error} = await supabase.from('v2_playlists').insert({name:newPlName.trim(),icon:icons[playlists.length%icons.length]});
     if (!error) { fetchPlaylists(); setNewPlName(''); setShowPlInput(false); showToast('Playlist created!'); }
   };
   const handlePeriodChip = (i) => { setPeriodIdx(i); setCustomStart(null); setCustomEnd(null); setShowPicker(false); };
@@ -1000,12 +1065,14 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer">
+        <div className="sidebar-footer"><div style={{fontSize:11,overflowWrap:"anywhere"}}>{user.email}</div><button className="btn-ghost" onClick={signOut}>Sign out</button>
           <div className={`ext-status ${extActive?'on':'off'}`}><span className="ext-dot"/><span>{extActive?'Extension active':'Extension offline'}</span></div>
         </div>
       </aside>
 
       <main className="main">
+        {authError&&<p role="alert">{authError}</p>}
+        {legacyCount>0&&<p className="pl-input-row">Lifetime totals include {legacyCount.toLocaleString()} legacy plays. Date-based insights and timelines use newly recorded individual events only.</p>}
         {songSyncError && (
           <div role="alert" className="pl-input-row" style={{ marginBottom: 12 }}>
             <span>Unable to synchronize all tracks. Data may be incomplete or outdated.</span>
@@ -1062,7 +1129,7 @@ export default function App() {
             <div className="section-header"><h1>Playlists</h1><button className="btn-primary" onClick={()=>setShowPlInput(v=>!v)}>+ New playlist</button></div>
             {showPlInput&&(<div className="pl-input-row"><input className="pl-name-input" type="text" placeholder="Playlist name..." value={newPlName} onChange={e=>setNewPlName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&createPlaylist()} autoFocus/><button className="btn-primary" onClick={createPlaylist}>Create</button><button className="btn-ghost" onClick={()=>{setShowPlInput(false);setNewPlName('');}}>Cancel</button></div>)}
             {playlists.length===0?<Empty icon="📂" title="No playlists yet" sub="Create a playlist to organize your tracks"/>
-            :<div className="pl-grid">{playlists.map(pl=>(<div className="pl-card" key={pl.id}><div className="pl-icon">{pl.icon}</div><div className="pl-name">{pl.name}</div><div className="pl-count">{pl.playlist_songs?.[0]?.count ?? 0} songs</div></div>))}</div>}
+            :<div className="pl-grid">{playlists.map(pl=>(<div className="pl-card" key={pl.id}><div className="pl-icon">{pl.icon}</div><div className="pl-name">{pl.name}</div><div className="pl-count">{pl.v2_playlist_songs?.[0]?.count ?? 0} songs</div></div>))}</div>}
           </div>
         )}
 
@@ -1071,7 +1138,7 @@ export default function App() {
             <div className="section-header"><h1>Stats</h1></div>
             {periodSongs.length===0?<Empty icon="📊" title="No data" sub="No songs tracked in this period"/>:(
               <div className="stats-layout">
-                <div className="stats-card wide"><h3 className="card-title">Overview</h3><div className="overview-grid">{[{val:`${listeningHours}h ${listeningMins}m`,label:'Estimated listening time'},{val:`${streak} ${streak===1?'day':'days'}`,label:'Current streak 🔥'},{val:DAY_FULL[mostActiveDay],label:'Most active day'},{val:Math.round(totalPlays/Math.max(daySet.size,1)*10)/10,label:'Avg plays per day'}].map(item=>(<div className="overview-item" key={item.label}><div className="overview-val">{item.val}</div><div className="overview-label">{item.label}</div></div>))}</div></div>
+                <div className="stats-card wide"><h3 className="card-title">Overview</h3><div className="overview-grid">{[{val:`${listeningHours}h ${listeningMins}m`,label:'Estimated listening time'},{val:`${streak} ${streak===1?'day':'days'}`,label:'Current streak 🔥'},{val:periodEvents.length?DAY_FULL[mostActiveDay]:'—',label:'Most active day'},{val:Math.round(periodEvents.length/Math.max(daySet.size,1)*10)/10,label:'Avg plays per day'}].map(item=>(<div className="overview-item" key={item.label}><div className="overview-val">{item.val}</div><div className="overview-label">{item.label}</div></div>))}</div></div>
                 <div className="stats-card wide"><h3 className="card-title">Last 7 days</h3><div className="bar-chart">{last7Days.map((d,i)=>(<div className="bar-chart-col" key={i}><div className="bar-chart-track"><div className="bar-chart-fill" style={{height:`${Math.round(d.count/max7*100)}%`}}/></div><div className="bar-chart-label">{d.label}</div><div className="bar-chart-val">{d.count||''}</div></div>))}</div></div>
                 <div className="stats-card"><h3 className="card-title">Last 4 weeks</h3><div className="bar-chart">{last4Weeks.map((w,i)=>(<div className="bar-chart-col" key={i}><div className="bar-chart-track"><div className="bar-chart-fill" style={{height:`${Math.round(w.count/max4w*100)}%`}}/></div><div className="bar-chart-label">{w.label}</div><div className="bar-chart-val">{w.count||''}</div></div>))}</div></div>
                 <div className="stats-card"><h3 className="card-title">Most active day of week</h3><div className="bar-chart">{dowMap.map((val,i)=>(<div className="bar-chart-col" key={i}><div className="bar-chart-track"><div className="bar-chart-fill" style={{height:`${Math.round(val/maxDow*100)}%`,background:i===mostActiveDay?'#6c8ef7':'rgba(108,142,247,0.4)'}}/></div><div className="bar-chart-label" style={{color:i===mostActiveDay?'#6c8ef7':undefined}}>{DAY_NAMES[i]}</div></div>))}</div></div>
@@ -1093,9 +1160,9 @@ export default function App() {
                 <button key={t.id} className={`timeline-tab ${timelineTab===t.id?'active':''}`} onClick={()=>setTimelineTab(t.id)}>{t.label}</button>
               ))}
             </div>
-            {timelineTab==='journal'&&<BookJournal songs={periodSongs}/>}
-            {timelineTab==='activity'&&<ActivityView songs={songs}/>}
-            {timelineTab==='journey'&&<JourneyView songs={songs} initialSong={journeySong} onClear={()=>setJourneySong(null)}/>}
+            {timelineTab==='journal'&&<BookJournal songs={periodEvents}/>}
+            {timelineTab==='activity'&&<ActivityView songs={eventSongs}/>}
+            {timelineTab==='journey'&&<JourneyView songs={eventSongs} initialSong={journeySong} onClear={()=>setJourneySong(null)}/>}
           </div>
         )}
       </main>
