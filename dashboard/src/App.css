@@ -463,3 +463,10 @@
 .book-nav-btn:hover:not(:disabled) { background: var(--bg3); color: var(--text); }
 .book-nav-btn:disabled { opacity: .2; cursor: default; }
 .book-nav-info { font-family: 'IM Fell English', serif; font-style: italic; font-size: 12px; color: var(--text3); min-width: 70px; text-align: center; letter-spacing: .06em; }
+
+/* Public information links, signed in and signed out. */
+.legal-links{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;font-size:12px;line-height:1.5}
+.legal-links a,.legal-login-note a{color:var(--text2);text-decoration:underline;text-underline-offset:3px}
+.legal-links a:hover,.legal-login-note a:hover{color:var(--accent2)}
+.legal-sidebar{justify-content:flex-start;padding:10px 4px 0;gap:8px;font-size:11px}
+.legal-login-note{max-width:360px;text-align:center;line-height:1.5;padding:0 16px}

@@ -829,7 +829,7 @@ export default function App() {
   };
   if (configError) return <div className="loader"><p>{configError}</p></div>;
   if (!ready) return <div className="loader"><p>Loading your account...</p></div>;
-  if (!session) return <div className="loader"><div className="logo-mark">♫</div><h1>YTTrack</h1><p>Your private listening history.</p><button className="btn-primary" onClick={signIn}>Continue with Google</button>{authError&&<p role="alert">{authError}</p>}</div>;
+  if (!session) return <div className="loader"><div className="logo-mark">♫</div><h1>YTTrack</h1><p>Your private listening history.</p><p className="legal-login-note">Google sign-in identifies your account; the extension records song metadata during playback. <a href="./privacy.html">Privacy policy</a>.</p><button className="btn-primary" onClick={signIn}>Continue with Google</button><nav className="legal-links" aria-label="Application information"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav>{authError&&<p role="alert">{authError}</p>}</div>;
   return <AccountDashboard key={session.user.id} user={session.user} signOut={signOut} authError={authError}/>;
 }
 function AccountDashboard({user,signOut,authError}) {
@@ -1074,7 +1074,7 @@ function AccountDashboard({user,signOut,authError}) {
           ))}
         </nav>
         <div className="sidebar-footer"><div style={{fontSize:11,overflowWrap:"anywhere"}}>{user.email}</div><button className="btn-ghost" onClick={signOut}>Sign out</button>
-          <div className={`ext-status ${extActive?'on':'off'}`}><span className="ext-dot"/><span>{extActive?'Extension active':'Extension offline'}</span></div>
+          <div className={`ext-status ${extActive?'on':'off'}`}><span className="ext-dot"/><span>{extActive?'Extension active':'Extension offline'}</span></div><nav className="legal-links legal-sidebar" aria-label="Application information"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav>
         </div>
       </aside>
 
