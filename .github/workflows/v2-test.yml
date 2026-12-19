@@ -34,6 +34,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f database/ci-auth-fixture.sql
           psql -v ON_ERROR_STOP=1 -f database/v2-schema.sql
           psql -v ON_ERROR_STOP=1 -f database/ci-security-tests.sql
+          psql -v ON_ERROR_STOP=1 -f database/ci-legacy-copy.sql
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -44,6 +45,7 @@ jobs:
           node --check extension/popup.js
           node --check extension/config.js
           node extension/ci-content-test.cjs
+          node dashboard/ci-pagination-test.cjs
       - name: Dashboard build (isolated public development config)
         working-directory: dashboard
         run: |
