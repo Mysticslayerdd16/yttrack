@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YTTrack DEV — YouTube Music Tracker",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Development build. Tracks to the isolated YTTrack-Dev project only.",
   "permissions": [
     "storage",

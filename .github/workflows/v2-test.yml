@@ -43,6 +43,7 @@ jobs:
           node --check extension/content.js
           node --check extension/popup.js
           node --check extension/config.js
+          node extension/ci-content-test.cjs
       - name: Dashboard build (isolated public development config)
         working-directory: dashboard
         run: |

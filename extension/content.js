@@ -30,8 +30,12 @@ function getVideoId() {
   return params.get('v');
 }
 
+function getPlaybackVideo(){
+  const videos=Array.from(document.querySelectorAll('video'));
+  return videos.find(v=>!v.paused&&!v.ended&&v.readyState>=1)||videos.find(v=>!v.paused&&!v.ended)||videos[0]||null;
+}
 function getDuration() {
-  const video = document.querySelector('video');
+  const video = getPlaybackVideo();
   return video ? video.duration : 0;
 }
 
@@ -94,10 +98,17 @@ function getVideoInfo() {
   return { title, channel, duration, videoId, ytUrl };
 }
 
+let trackingStatus='Content script loaded; waiting for playback.';
+chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
+ if(msg?.type==='YTTRACK_DIAGNOSTICS' && sender.id===chrome.runtime.id){
+  respond({message:trackingStatus}); 
+ }
+});
 let pendingPlay = null;
 let sending = false;
 async function trackSong(info,currentKey) {
  if(sending)return;
+ trackingStatus='Song detected; sending event to extension.';
  if(!pendingPlay || pendingPlay.key!==currentKey) {
   pendingPlay={key:currentKey,event:{
    p_event_id:crypto.randomUUID(),p_video_id:info.videoId,p_title:info.title.slice(0,500),
@@ -110,34 +121,39 @@ async function trackSong(info,currentKey) {
  try {
   const reply=await chrome.runtime.sendMessage({type:'PLAY_EVENT',event:delivery.event});
   if(reply?.accepted){
+   trackingStatus='Play accepted by local queue; check pending synchronization.';
    lastTrackedTitle=currentKey;lastTrackedUrl=window.location.href;
    if(pendingPlay===delivery)pendingPlay=null;
   }else if(reply?.reason==='Sign in first' && pendingPlay===delivery){
    // Do not retain listening data captured while signed out.
    pendingPlay=null;
+   trackingStatus='Extension reports signed out. Sign in with Google.';
+  }else{
+   trackingStatus='Event rejected: '+(reply?.reason||'No response from service worker');
   }
- } catch { /* Retry same event ID unless the playback changes. */ }
+ } catch(e) { trackingStatus='Could not reach service worker: '+(e?.message||'Unknown error'); /* Retry same ID. */ }
  finally { sending=false; }
 }
 
 function checkAndTrack() {
   const videoId = getVideoId();
-  if (!videoId) return;
+  if (!videoId) {trackingStatus='No video ID in URL. Open an individual song (watch?v=…).';return;}
 
-  const video = document.querySelector('video');
-  if (!video || video.paused || video.ended) return;
+  const video = getPlaybackVideo();
+  if (!video) {trackingStatus='No video player detected.';return;}
+  if(video.paused||video.ended){trackingStatus='Player is paused or ended.';return;}
 
   const info = getVideoInfo();
-  if (!info.title) return;
+  if (!info.title) {trackingStatus='Waiting for song title.';return;}
 
   // Deduplicate: only track if URL or title changed
   const currentKey = `${videoId}_${info.title}`;
-  if (currentKey === lastTrackedTitle) return;
+  if (currentKey === lastTrackedTitle) {trackingStatus='Current playback already accepted by extension.';return;}
 
   // Wait until we have duration info
-  if (info.duration === 0) return;
+  if (!Number.isFinite(info.duration)||info.duration<=0) {trackingStatus='Waiting for valid media duration.';return;}
 
-  if (!isLikelySong(info.title, info.channel, info.duration)) return;
+  if (!isLikelySong(info.title, info.channel, info.duration)) {trackingStatus='Playback not classified as music. Try YouTube Music.';return;}
 
   trackSong(info,currentKey);
 }

@@ -65,6 +65,11 @@
       line-height: 34px;
       text-decoration: none;
     }
+    [hidden] { display: none !important; }
+    .btn + .btn { margin-top: 6px; }
+    #tracking-status, #pending, #error { font-size: 11px; overflow-wrap: anywhere; margin-bottom: 8px; }
+    #tracking-status { color: #b6b6b6; }
+    #error { color: #ff6b5b; }
     .btn:hover { background: #e84a3a; color: white; border-color: #e84a3a; }
   </style>
 </head>
@@ -82,6 +87,7 @@
     <div class="last-title" id="last-title">Nothing yet</div>
     <div class="last-channel" id="last-channel">Play a song on YouTube</div>
   </div>
+  <div class="last-song"><div class="last-label">Playback diagnostics (DEV)</div><p id="tracking-status" role="status">Checking current tab…</p></div>
   <p id="pending" role="status"></p><p id="error" role="alert"></p>
   <button class="btn" id="signin">Continue with Google</button>
   <button class="btn" id="signout" hidden>Sign out</button>

@@ -1,0 +1,24 @@
+const {readFileSync}=require('node:fs');
+const {runInNewContext}=require('node:vm');
+const assert=require('node:assert/strict');
+const source=readFileSync('extension/content.js','utf8');
+let sent=[],listener,video={paused:false,ended:false,duration:180,readyState:4};
+const ctx={URLSearchParams,window:{location:{hostname:'music.youtube.com',search:'?v=abcdefghijk',href:'https://music.youtube.com/watch?v=abcdefghijk'}},document:{querySelectorAll:s=>s==='video'?[video]:[],querySelector:s=>s.includes('.title.ytmusic-player-bar')?{textContent:'Test track'}:null,title:'Test track',body:{}},crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000001'},MutationObserver:class{observe(){}},setInterval:()=>1,setTimeout:()=>1,clearInterval(){},chrome:{runtime:{id:'test-extension',onMessage:{addListener(fn){listener=fn;}},sendMessage:async msg=>{sent.push(msg);return {accepted:true};}}}};
+runInNewContext(source,ctx);
+(async()=>{
+ runInNewContext('checkAndTrack()',ctx);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].event.p_video_id,'abcdefghijk');
+ assert.equal(sent[0].event.p_title,'Test track');
+ let status;listener({type:'YTTRACK_DIAGNOSTICS'},{id:'test-extension'},reply=>status=reply.message);
+ assert.match(status,/accepted/);
+ runInNewContext('checkAndTrack()',ctx);
+ assert.equal(sent.length,1);
+ ctx.window.location.search='';
+ runInNewContext('checkAndTrack()',ctx);
+ listener({type:'YTTRACK_DIAGNOSTICS'},{id:'test-extension'},reply=>status=reply.message);
+ assert.match(status,/No video ID/);
+ assert.equal(sent.length,1);
+ console.log('content script diagnostics and duplicate protection pass');
+})().catch(e=>{console.error(e);process.exitCode=1;});
