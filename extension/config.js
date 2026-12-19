@@ -1,6 +1,2 @@
-// Public development configuration only; never include an OAuth secret or service-role key.
-globalThis.YTTRACK_CONFIG = {
-  supabaseUrl: 'https://diucsghygfacyknkcvny.supabase.co',
-  publishableKey: 'sb_publishable_aO6w4xs_9_2sb9vtCPcv6A_UTu6ZH66',
-  dashboardUrl: 'http://localhost:3000'
-};
+// Public production client values only. Never commit OAuth secrets or service-role keys.
+globalThis.YTTRACK_CONFIG={supabaseUrl:'https://uxajpjxypltpqnleapis.supabase.co',publishableKey:'sb_publishable_xdnBYkKMfR_5TQUV1skYqA_iIlgMSQp',dashboardUrl:'https://mysticslayerdd16.github.io/yttrack/'};

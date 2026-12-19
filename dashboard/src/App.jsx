@@ -939,9 +939,17 @@ function AccountDashboard({user,signOut,authError}) {
     });
 
     const channel = supabase.channel('songs-live-' + user.id)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'v2_songs' }, payload => {
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'v2_songs',filter:'user_id=eq.'+user.id }, payload => {
         if (!active) return;
-        const id = payload.eventType === 'DELETE' ? payload.old?.id : payload.new?.id;
+        const id=payload.new?.id;
+        setExtActive(true);
+        if(id==null){requestRefresh();return;}
+        dirtyIds.add(String(id));
+        void synchronize();
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'v2_songs',filter:'user_id=eq.'+user.id }, payload => {
+        if (!active) return;
+        const id = payload.new?.id;
         setExtActive(true);
         if (id == null) {
           requestRefresh();

@@ -1,7 +1,7 @@
 name: YTTrack v2 isolated tests
 on:
   push:
-    branches: ['develop/v2-account-tracking']
+    branches: ['develop/v2-account-tracking', 'release/v2-account-tracking']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,7 +51,7 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           set -a
-          source .env.development
+          source .env.production
           set +a
           npm run build
           cp ../start-dashboard-dev.bat build/

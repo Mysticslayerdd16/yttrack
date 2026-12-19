@@ -5,7 +5,7 @@ async function request(type){
  try{
   const result=await chrome.runtime.sendMessage({type});
   if(!result||result.error)throw new Error(result?.error||'Extension service unavailable');
-  el('account-status').textContent=result.configured?(result.account||'Not signed in'):'Development project not configured';
+  el('account-status').textContent=result.configured?(result.account||'Not signed in'):'Production project not configured';
   el('pending').textContent=result.pending?result.pending+' plays pending synchronization':'';
   el('last-title').textContent=result.last?.title||'Nothing yet';
   el('last-channel').textContent=result.last?.channel||'';
@@ -21,12 +21,12 @@ async function playbackStatus(){
  try{
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
   if(!tab?.id){target.textContent='No active tab';return;}
-  if(!tab.url){target.textContent='Open YouTube or grant site access to YTTrack DEV.';return;}
+  if(!tab.url){target.textContent='Open YouTube or grant site access to YTTrack.';return;}
   const host=new URL(tab.url).hostname;
   if(!['www.youtube.com','music.youtube.com'].includes(host)){target.textContent='Switch to a YouTube playback tab.';return;}
   const status=await chrome.tabs.sendMessage(tab.id,{type:'YTTRACK_DIAGNOSTICS'},{frameId:0});
   target.textContent=status?.message||'No playback status received.';
- }catch{target.textContent='Content script unavailable. Refresh the YouTube tab and verify YTTrack DEV site access.';}
+ }catch{target.textContent='Content script unavailable. Refresh the YouTube tab and verify YTTrack site access.';}
 }
 request('STATUS');
 playbackStatus();

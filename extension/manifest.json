@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "YTTrack DEV — YouTube Music Tracker",
+  "name": "YTTrack — YouTube Music Tracker",
   "version": "2.0.1",
-  "description": "Development build. Tracks to the isolated YTTrack-Dev project only.",
+  "description": "Account-based YouTube music tracking and private listening history.",
   "permissions": [
     "storage",
     "identity",
@@ -10,7 +10,7 @@
   ],
   "host_permissions": [
     "https://*.youtube.com/*",
-    "https://diucsghygfacyknkcvny.supabase.co/*"
+    "https://uxajpjxypltpqnleapis.supabase.co/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -39,5 +39,6 @@
     "16": "icon16.png",
     "48": "icon48.png",
     "128": "icon128.png"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5tSxeWrTVA2Ew2N3MDYU+cS2ZEyEuRUTPzr0A2BF0a8cGeYU8rV5BxKqk37h9e8m4Odse2Z4gnmpz3qelFw67lriEN4AtJrqBTe9MlYJ8Qg22FXmIBa1/1uuzOoaUz3zxIajoeMOAYZbNk/isShGVVfhmpLHFdBZZ4p3liXgzpgOQoiwDC0MDCx3EihKMSQyzuNN+tlYCMYvz5NrgrH2tKk9QpB9yHtJbOiFNuYSRspfgCGDwnHbIN+36NiJ3i8uOGBoosfyTBf7+F5luCXcOHqz+bCrVVyyzUZ6YR+5Hg7sD1DyWRHwY4uocfCEEtzCbFo1xJUwjULgLDYpqPp1iwIDAQAB"
 }

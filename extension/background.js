@@ -1,16 +1,15 @@
 /* MV3 service worker: auth tokens and all database writes stay in this trusted context. */
 importScripts('config.js');
 const config = globalThis.YTTRACK_CONFIG;
-const blocked = !config.supabaseUrl || !config.publishableKey ||
-  config.supabaseUrl.includes('uxajpjxypltpqnleapis');
+const blocked = config.supabaseUrl !== 'https://uxajpjxypltpqnleapis.supabase.co' || !config.publishableKey?.startsWith('sb_publishable_');
 const storage = chrome.storage.local;
 const ready = storage.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
-const SESSION='v2_session', QUEUE='v2_pending', LAST='v2_last';
+const SESSION='v2_prod_session', QUEUE='v2_prod_pending', LAST='v2_prod_last';
 let serial=Promise.resolve();
 function serialized(fn){const p=serial.then(()=>ready).then(fn);serial=p.catch(()=>{});return p;}
 async function get(key){return (await storage.get(key))[key];}
 async function api(path,body,token){
- if(blocked) throw new Error('Configure a separate test Supabase project first.');
+ if(blocked) throw new Error('Production Supabase configuration is invalid.');
  const res=await fetch(config.supabaseUrl.replace(/\/$/,'')+path,{
   method:'POST',headers:{'Content-Type':'application/json',apikey:config.publishableKey,...(token?{Authorization:'Bearer '+token}:{})},
   body:JSON.stringify(body)
@@ -20,7 +19,7 @@ async function api(path,body,token){
 }
 function base64url(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');}
 async function signIn(){
- if(blocked) throw new Error('Configure the test project first.');
+ if(blocked) throw new Error('Production Supabase configuration is invalid.');
  const verifier=base64url(crypto.getRandomValues(new Uint8Array(48)));
  const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
  const redirect=chrome.identity.getRedirectURL('oauth');
